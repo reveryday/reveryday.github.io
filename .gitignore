@@ -1,0 +1,12 @@
+# Only the deployment workflow and encrypted publication may enter this repository.
+*
+!/.gitignore
+!/.github/
+!/.github/workflows/
+!/.github/workflows/deploy.yml
+!/public/
+!/public/index.html
+!/public/404.html
+!/public/private-worker.js
+!/public/robots.txt
+!/public/blog.bin
