@@ -8,24 +8,57 @@
 <script>
 const form = document.querySelector('form');
 const statusLine = document.querySelector('[role=status]');
+
+async function ensureWorker() {
+  await navigator.serviceWorker.register('/private-worker.js');
+  const registration = await navigator.serviceWorker.ready;
+  return navigator.serviceWorker.controller || registration.active;
+}
+
+function sendWorkerMessage(worker, message, transfer = []) {
+  return new Promise(resolve => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = event => resolve(event.data);
+    worker.postMessage(message, [channel.port2, ...transfer]);
+  });
+}
+
+(async () => {
+  if (!('serviceWorker' in navigator)) return;
+  try {
+    const worker = await ensureWorker();
+    if (await sendWorkerMessage(worker, { type: 'try-auto-unlock', pathname: location.pathname })) {
+      location.reload();
+    }
+  } catch {}
+})();
+
 form.onsubmit = async event => {
   event.preventDefault();
   form.querySelector('button').disabled = true;
   try {
     statusLine.textContent = '正在解锁…';
-    await navigator.serviceWorker.register('/private-worker.js');
-    const registration = await navigator.serviceWorker.ready;
-    if (!navigator.serviceWorker.controller) await new Promise(resolve => navigator.serviceWorker.addEventListener('controllerchange', resolve, {once:true}));
-    const response = await fetch('/blog.bin', {cache:'no-store'});
+    const worker = await ensureWorker();
+    const response = await fetch('/blog.bin', { cache: 'no-store' });
     if (!response.ok) throw Error();
+    const version = [
+      response.headers.get('etag') || '',
+      response.headers.get('last-modified') || '',
+      response.headers.get('content-length') || '',
+    ].join('|');
     const payload = await response.arrayBuffer();
-    const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(form.elements.password.value), 'PBKDF2', false, ['deriveKey']);
-    const key = await crypto.subtle.deriveKey({name:'PBKDF2', salt:payload.slice(0,16), iterations:600000, hash:'SHA-256'}, material, {name:'AES-GCM',length:256}, false, ['decrypt']);
-    const channel = new MessageChannel();
-    const result = new Promise(resolve => channel.port1.onmessage = event => resolve(event.data));
-    registration.active.postMessage({key,payload}, [channel.port2,payload]);
-    if (await result) location.reload();
-    else statusLine.textContent = '无法解锁，请检查密码。';
+    const material = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(form.elements.password.value),
+      'PBKDF2',
+      false,
+      ['deriveKey'],
+    );
+    if (await sendWorkerMessage(worker, { type: 'unlock', material, payload, version }, [payload])) {
+      location.reload();
+    } else {
+      statusLine.textContent = '无法解锁，请检查密码。';
+    }
   } catch {
     statusLine.textContent = '加载失败，请检查网络，并使用支持 Service Worker 的浏览器重试。';
   } finally {
